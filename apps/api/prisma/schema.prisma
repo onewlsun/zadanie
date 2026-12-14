@@ -1,0 +1,157 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum OrganizationStatus {
+  ACTIVE
+  SUSPENDED
+}
+
+enum UserStatus {
+  ACTIVE
+  BLOCKED
+  DISABLED
+}
+
+enum MembershipRole {
+  SYSTEM_ADMIN
+  ORG_ADMIN
+  GROUP_LEAD
+  EXPERT
+  SIGNER
+  APPLICANT
+  AUDITOR
+  SUPPORT
+}
+
+enum ChatThreadKind {
+  PROJECT
+  SUPPORT
+}
+
+enum ChatThreadStatus {
+  ACTIVE
+  CLOSED
+}
+
+enum ChatAttachmentKind {
+  IMAGE
+  VIDEO
+  FILE
+}
+
+model Organization {
+  id         String             @id @default(uuid())
+  name       String
+  bin        String             @unique
+  status     OrganizationStatus @default(ACTIVE)
+  requisites Json?
+  createdAt  DateTime           @default(now()) @map("created_at")
+  updatedAt  DateTime           @updatedAt @map("updated_at")
+  memberships Membership[]
+  users      UserOrganization[]
+  chatThreads ChatThread[]
+  chatMessages ChatMessage[]
+  chatAttachments ChatAttachment[]
+
+  @@map("organizations")
+}
+
+model User {
+  id            String   @id @default(uuid())
+  email         String   @unique
+  fullName      String   @map("full_name")
+  passwordHash  String   @map("password_hash")
+  mfaSecret     String?  @map("mfa_secret")
+  status        UserStatus @default(ACTIVE)
+  failedAttempts Int     @default(0) @map("failed_attempts")
+  createdAt     DateTime @default(now()) @map("created_at")
+  updatedAt     DateTime @updatedAt @map("updated_at")
+  memberships   Membership[]
+  organizations UserOrganization[]
+
+  @@map("users")
+}
+
+model Membership {
+  id             String         @id @default(uuid())
+  organizationId String         @map("organization_id")
+  userId         String         @map("user_id")
+  role           MembershipRole
+  createdAt      DateTime       @default(now()) @map("created_at")
+  updatedAt      DateTime       @updatedAt @map("updated_at")
+  organization   Organization   @relation(fields: [organizationId], references: [id])
+  user           User           @relation(fields: [userId], references: [id])
+
+  @@unique([organizationId, userId, role])
+  @@index([organizationId])
+  @@map("memberships")
+}
+
+model UserOrganization {
+  userId         String       @map("user_id")
+  organizationId String       @map("organization_id")
+  user           User         @relation(fields: [userId], references: [id])
+  organization   Organization @relation(fields: [organizationId], references: [id])
+
+  @@id([userId, organizationId])
+  @@index([organizationId])
+  @@map("user_organizations")
+}
+
+model ChatThread {
+  id              String          @id @default(uuid())
+  organizationId  String          @map("organization_id")
+  kind            ChatThreadKind
+  projectId       String?         @map("project_id")
+  customerId      String?         @map("customer_id")
+  executorId      String?         @map("executor_id")
+  supportAccountId String?        @map("support_account_id")
+  requesterId     String?         @map("requester_id")
+  status          ChatThreadStatus @default(ACTIVE)
+  createdAt       DateTime        @default(now()) @map("created_at")
+  updatedAt       DateTime        @updatedAt @map("updated_at")
+  organization    Organization    @relation(fields: [organizationId], references: [id])
+  messages        ChatMessage[]
+
+  @@index([organizationId, kind, status])
+  @@map("chat_threads")
+}
+
+model ChatMessage {
+  id             String    @id @default(uuid())
+  organizationId String    @map("organization_id")
+  threadId       String    @map("thread_id")
+  senderId       String    @map("sender_id")
+  senderRole     String    @map("sender_role")
+  body           String
+  createdAt      DateTime  @default(now()) @map("created_at")
+  organization   Organization @relation(fields: [organizationId], references: [id])
+  thread         ChatThread @relation(fields: [threadId], references: [id])
+  attachments    ChatAttachment[]
+
+  @@index([organizationId, threadId, createdAt])
+  @@map("chat_messages")
+}
+
+model ChatAttachment {
+  id             String            @id @default(uuid())
+  organizationId String            @map("organization_id")
+  messageId      String            @map("message_id")
+  kind           ChatAttachmentKind
+  fileName       String            @map("file_name")
+  mimeType       String            @map("mime_type")
+  sizeBytes      Int               @map("size_bytes")
+  storageRef     String            @map("storage_ref")
+  createdAt      DateTime          @default(now()) @map("created_at")
+  organization   Organization      @relation(fields: [organizationId], references: [id])
+  message        ChatMessage       @relation(fields: [messageId], references: [id])
+
+  @@index([organizationId, messageId])
+  @@map("chat_attachments")
+}

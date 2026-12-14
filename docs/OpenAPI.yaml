@@ -1,0 +1,296 @@
+openapi: 3.1.0
+info:
+  title: NCIS-KVE API
+  version: 0.1.0
+paths:
+  /chat/threads:
+    post:
+      operationId: createChatThread
+      summary: Create a project or technical support chat thread
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateChatThread"
+      responses:
+        "200":
+          description: Chat thread created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ChatThread"
+        "400":
+          description: Invalid participants
+  /chat/threads/{threadId}/messages:
+    post:
+      operationId: sendChatMessage
+      summary: Send a message in a project or support chat
+      parameters:
+        - name: threadId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SendChatMessage"
+      responses:
+        "200":
+          description: Message created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ChatMessage"
+        "403":
+          description: Sender is not a thread participant
+        "404":
+          description: Thread not found
+  /search:
+    get:
+      operationId: searchEntities
+      summary: Search entities in the current organization
+      parameters:
+        - name: q
+          in: query
+          required: true
+          schema:
+            type: string
+            minLength: 2
+        - name: type
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [PROJECT, EXPERT_CASE, REMARK, CONCLUSION, CUSTOMER, EXECUTOR]
+        - name: page
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            default: 1
+        - name: pageSize
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
+      responses:
+        "200":
+          description: Paginated search results
+        "400":
+          description: Invalid search query
+  /auth/eds/challenge:
+    post:
+      operationId: createEdsChallenge
+      summary: Create an EDS authentication challenge
+      responses:
+        "200":
+          description: Challenge created
+  /auth/eds/verify:
+    post:
+      operationId: verifyEdsAuthentication
+      summary: Verify a signed EDS authentication challenge
+      responses:
+        "200":
+          description: EDS identity verified
+        "401":
+          description: Invalid or missing EDS signature
+  /party-registry:
+    get:
+      operationId: listParties
+      summary: List customers or executors in the current organization
+      parameters:
+        - name: kind
+          in: query
+          required: true
+          schema:
+            type: string
+            enum: [CUSTOMER, EXECUTOR]
+      responses:
+        "200":
+          description: Party registry entries
+  /service-workflows/{workflowId}/transition:
+    post:
+      operationId: transitionServiceWorkflow
+      summary: Move a service workflow to the next status
+      parameters:
+        - name: workflowId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Workflow transitioned
+        "409":
+          description: Invalid workflow transition
+  /documents/generate:
+    post:
+      operationId: generateDocument
+      summary: Generate a document from an active template
+      responses:
+        "200":
+          description: Document draft created
+        "400":
+          description: Required template fields are missing
+  /health/live:
+    get:
+      operationId: getLiveness
+      responses:
+        "200":
+          description: API process is alive
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HealthStatus"
+  /health/ready:
+    get:
+      operationId: getReadiness
+      responses:
+        "200":
+          description: API is ready
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HealthStatus"
+  /metrics:
+    get:
+      operationId: getMetrics
+      responses:
+        "200":
+          description: Prometheus metrics
+          content:
+            text/plain:
+              schema:
+                type: string
+components:
+  schemas:
+    CreateChatThread:
+      type: object
+      required: [organizationId, kind]
+      properties:
+        organizationId:
+          type: string
+        kind:
+          type: string
+          enum: [PROJECT, SUPPORT]
+        projectId:
+          type: string
+        customerId:
+          type: string
+        executorId:
+          type: string
+        supportAccountId:
+          type: string
+        requesterId:
+          type: string
+    ChatThread:
+      type: object
+      required: [id, organizationId, kind, status]
+      properties:
+        id:
+          type: string
+        organizationId:
+          type: string
+        kind:
+          type: string
+          enum: [PROJECT, SUPPORT]
+        status:
+          type: string
+          enum: [ACTIVE, CLOSED]
+    SendChatMessage:
+      type: object
+      required: [organizationId, senderId, senderRole]
+      anyOf:
+        - required: [body]
+        - required: [attachments]
+      properties:
+        organizationId:
+          type: string
+        senderId:
+          type: string
+        senderRole:
+          type: string
+          enum: [APPLICANT, EXPERT, SUPPORT]
+        body:
+          type: string
+          minLength: 1
+        attachments:
+          type: array
+          minItems: 1
+          items:
+            $ref: "#/components/schemas/ChatAttachmentInput"
+    ChatMessage:
+      type: object
+      required: [id, organizationId, threadId, senderId, senderRole, body, createdAt]
+      properties:
+        id:
+          type: string
+        organizationId:
+          type: string
+        threadId:
+          type: string
+        senderId:
+          type: string
+        senderRole:
+          type: string
+          enum: [APPLICANT, EXPERT, SUPPORT]
+        body:
+          type: string
+        attachments:
+          type: array
+          items:
+            $ref: "#/components/schemas/ChatAttachment"
+        createdAt:
+          type: string
+          format: date-time
+    ChatAttachmentInput:
+      type: object
+      required: [kind, name, mimeType, size, storageRef]
+      properties:
+        kind:
+          type: string
+          enum: [IMAGE, VIDEO, FILE]
+        name:
+          type: string
+        mimeType:
+          type: string
+        size:
+          type: integer
+          minimum: 1
+          maximum: 10485760
+        storageRef:
+          type: string
+    ChatAttachment:
+      type: object
+      required: [id, organizationId, kind, fileName, mimeType, sizeBytes, storageRef, createdAt]
+      properties:
+        id:
+          type: string
+        organizationId:
+          type: string
+        kind:
+          type: string
+          enum: [IMAGE, VIDEO, FILE]
+        fileName:
+          type: string
+        mimeType:
+          type: string
+        sizeBytes:
+          type: integer
+        storageRef:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+    HealthStatus:
+      type: object
+      required: [status]
+      properties:
+        status:
+          type: string
