@@ -1,5 +1,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { jsPDF } from "jspdf";
+import { NCALayerClient } from "ncalayer-js-client";
 import "./i18n";
 import "./styles.css";
 
@@ -18,6 +20,159 @@ function readFileAsDataUrl(file) {
     reader.onerror = () => reject(new Error("Не удалось прочитать выбранный файл."));
     reader.readAsDataURL(file);
   });
+}
+
+function utf8ToBase64(text) {
+  const bytes = new TextEncoder().encode(text);
+  let binary = "";
+  for (let offset = 0; offset < bytes.length; offset += 0x8000) {
+    binary += String.fromCharCode(...bytes.subarray(offset, offset + 0x8000));
+  }
+  return btoa(binary);
+}
+
+async function signContractWithEds(record) {
+  const client = new NCALayerClient();
+  await client.connect(true);
+  const payload = [
+    record.name,
+    record.contractNumber,
+    record.bilingualContent.kk,
+    record.bilingualContent.ru,
+  ].join("\n");
+  const signature = await client.basicsSignCMS(
+    NCALayerClient.basicsStorageAll,
+    utf8ToBase64(payload),
+    NCALayerClient.basicsCMSParamsDetached,
+    NCALayerClient.basicsSignerSignAny,
+    "ru",
+  );
+  if (!signature) throw new Error("NCALayer не вернул CMS-подпись.");
+  return typeof signature === "string" ? signature : signature[0];
+}
+
+async function downloadContractPdf(record) {
+  if (record.status !== "SIGNED") {
+    throw new Error("Сначала подпишите договор демо-подписью.");
+  }
+  const fontResponse = await fetch("/arial.ttf");
+  if (!fontResponse.ok) throw new Error("Не удалось загрузить шрифт PDF.");
+  const fontBytes = new Uint8Array(await fontResponse.arrayBuffer());
+  let fontBinary = "";
+  for (let offset = 0; offset < fontBytes.length; offset += 0x8000) {
+    fontBinary += String.fromCharCode(...fontBytes.subarray(offset, offset + 0x8000));
+  }
+
+  const pdf = new jsPDF({ unit: "mm", format: "a4", orientation: "portrait" });
+  pdf.addFileToVFS("arial.ttf", btoa(fontBinary));
+  pdf.addFont("arial.ttf", "Arial", "normal");
+  pdf.setFont("Arial", "normal");
+  pdf.setFontSize(11);
+
+  const left = 18;
+  const maxWidth = 174;
+  let y = 18;
+  const writeLines = (text) => {
+    for (const line of pdf.splitTextToSize(text, maxWidth)) {
+      if (y > 278) {
+        pdf.addPage();
+        y = 18;
+      }
+      pdf.text(line, left, y);
+      y += 6;
+    }
+  };
+
+  writeLines([
+    record.bilingualContent.kk,
+    "",
+    "ҚОЛ ҚОЮ:",
+    `Қол қою түрі: ${record.signatureType === "EDS" ? "ЭЦП / NCALayer" : "Демо-подпись"}`,
+    `Қол қойған адам: ${record.signerName}`,
+    `Қол қою күні: ${record.signedAt}`,
+    `Қол қою хеші: ${record.signatureHash}`,
+  ].join("\n"));
+
+  pdf.addPage();
+  y = 18;
+  writeLines([
+    record.bilingualContent.ru,
+    "",
+    "ПОДПИСЬ:",
+    `Тип подписи: ${record.signatureType === "EDS" ? "ЭЦП / NCALayer" : "Демо-подпись"}`,
+    `Подписант: ${record.signerName}`,
+    `Дата подписи: ${record.signedAt}`,
+    `Хэш подписи: ${record.signatureHash}`,
+  ].join("\n"));
+
+  const baseName = `dogovor-${record.contractNumber || record.id}`;
+  pdf.save(`${baseName}.pdf`);
+
+  if (record.signatureType === "EDS" && record.signatureBlob) {
+    const cmsBlob = new Blob([record.signatureBlob], { type: "application/pkcs7-signature" });
+    const cmsUrl = URL.createObjectURL(cmsBlob);
+    const cmsLink = document.createElement("a");
+    cmsLink.href = cmsUrl;
+    cmsLink.download = `${baseName}.p7s`;
+    document.body.appendChild(cmsLink);
+    cmsLink.click();
+    cmsLink.remove();
+    setTimeout(() => URL.revokeObjectURL(cmsUrl), 1000);
+  }
+}
+
+function renderContractBilingual(data) {
+  const contractNumber = data.contractNumber || "________________";
+  const customerName = data.customerName || "________________";
+  const executorName = data.executorName || "________________";
+  const subject = data.subject || "________________";
+  const price = data.price || "________________";
+  const startDate = data.startDate || "________________";
+  const endDate = data.endDate || "________________";
+  const contractDate = data.contractDate || new Date().toISOString().slice(0, 10);
+
+  return {
+    kk: [
+      "ҚАЗАҚША НҰСҚА",
+      `КЕЛІСІМ-ШАРТ № ${contractNumber}`,
+      `Дата / Күні: ${contractDate}`,
+      "1. Тараптар",
+      `Тапсырыс беруші: ${customerName}`,
+      `Орындаушы: ${executorName}`,
+      "",
+      "2. Келісім-шарттың пәні",
+      subject,
+      "",
+      "3. Көлемі және ақы",
+      `Келісім-шарт құны: ${price}`,
+      `Басталу күні: ${startDate}`,
+      `Аяқтау күні: ${endDate}`,
+      "",
+      "4. Тараптардың қолдары",
+      `Тапсырыс беруші: ____________________ / ${customerName}`,
+      `Орындаушы: ____________________ / ${executorName}`,
+    ].join("\n"),
+    ru: [
+      "РУССКАЯ ВЕРСИЯ",
+      `ДОГОВОР № ${contractNumber}`,
+      `Дата: ${contractDate}`,
+      "1. Стороны",
+      `Заказчик: ${customerName}`,
+      `Исполнитель: ${executorName}`,
+      "",
+      "2. Предмет договора",
+      subject,
+      "",
+      "3. Объем и стоимость",
+      `Стоимость договора: ${price}`,
+      `Дата начала: ${startDate}`,
+      `Дата окончания: ${endDate}`,
+      "",
+      "4. Подписи сторон",
+      `Заказчик: ____________________ / ${customerName}`,
+      `Исполнитель: ____________________ / ${executorName}`,
+    ].join("\n"),
+  };
 }
 
 function ChatAttachmentPreview({ attachment }) {
@@ -166,6 +321,14 @@ export default function App() {
   const [chatAttachments, setChatAttachments] = useState([]);
   const [documentName, setDocumentName] = useState("");
   const [signerName, setSignerName] = useState("");
+  const [contractNumber, setContractNumber] = useState("");
+  const [customerName, setCustomerName] = useState("");
+  const [executorName, setExecutorName] = useState("");
+  const [contractSubject, setContractSubject] = useState("");
+  const [contractPrice, setContractPrice] = useState("");
+  const [contractStartDate, setContractStartDate] = useState("");
+  const [contractEndDate, setContractEndDate] = useState("");
+  const [signatureMode, setSignatureMode] = useState("EDS");
   const sections = roleSections[role] ?? [];
   const searchResults = useMemo(() => {
     const query = searchQuery.trim().toLocaleLowerCase();
@@ -541,28 +704,56 @@ export default function App() {
               {activeView === "signing" && (
                 <div className="signing-workspace">
                   <div className="notice notice-info" role="status">
-                    Демо-подписание доступно. Для реальной ЭЦП требуется подключённый провайдер.
+                    Подписание документов через NCALayer (ЭЦП НУЦ РК). Демо-режим доступен только для интерфейсной проверки.
                   </div>
+                  <label className="signature-mode">
+                    Режим подписи
+                    <select value={signatureMode} onChange={(event) => setSignatureMode(event.target.value)}>
+                      <option value="EDS">ЭЦП / NCALayer</option>
+                      <option value="DEMO">Демо-подпись</option>
+                    </select>
+                  </label>
                   <form
                     className="record-form"
                     onSubmit={(event) => {
                       event.preventDefault();
                       const name = documentName.trim();
-                      if (!name) return;
+                      if (!name || !contractNumber.trim() || !customerName.trim()
+                        || !executorName.trim() || !contractSubject.trim()
+                        || !contractPrice.trim() || !contractStartDate
+                        || !contractEndDate) return;
+                      const contractData = {
+                        contractNumber: contractNumber.trim(),
+                        customerName: customerName.trim(),
+                        executorName: executorName.trim(),
+                        subject: contractSubject.trim(),
+                        price: contractPrice.trim(),
+                        startDate: contractStartDate,
+                        endDate: contractEndDate,
+                      };
                       setSigningRecords((current) => [
                         {
                           id: crypto.randomUUID(),
                           name,
                           status: "READY",
                           createdAt: new Date().toISOString(),
+                          contractNumber: contractData.contractNumber,
+                          bilingualContent: renderContractBilingual(contractData),
                         },
                         ...current,
                       ]);
                       setDocumentName("");
-                      setNotice("Документ добавлен для демо-подписания.");
+                      setContractNumber("");
+                      setCustomerName("");
+                      setExecutorName("");
+                      setContractSubject("");
+                      setContractPrice("");
+                      setContractStartDate("");
+                      setContractEndDate("");
+                      setNotice("Двуязычный договор создан: қазақша — сначала, русский — затем.");
                     }}
                   >
-                    <h3>Документ для подписи</h3>
+                    <h3>Автоматизация договора</h3>
                     <label>
                       Название документа
                       <input
@@ -572,14 +763,42 @@ export default function App() {
                       />
                     </label>
                     <label>
-                      Подписант
+                      Номер договора
                       <input
                         required
-                        value={signerName}
-                        onChange={(event) => setSignerName(event.target.value)}
+                        value={contractNumber}
+                        onChange={(event) => setContractNumber(event.target.value)}
                       />
                     </label>
-                    <button className="primary-action" type="submit">Добавить документ</button>
+                    <label>
+                      Заказчик
+                      <input required value={customerName} onChange={(event) => setCustomerName(event.target.value)} />
+                    </label>
+                    <label>
+                      Исполнитель
+                      <input required value={executorName} onChange={(event) => setExecutorName(event.target.value)} />
+                    </label>
+                    <label>
+                      Предмет договора / Келісім-шарттың пәні
+                      <textarea required rows={3} value={contractSubject} onChange={(event) => setContractSubject(event.target.value)} />
+                    </label>
+                    <label>
+                      Стоимость / Құны
+                      <input required value={contractPrice} onChange={(event) => setContractPrice(event.target.value)} />
+                    </label>
+                    <label>
+                      Дата начала / Басталу күні
+                      <input required type="date" value={contractStartDate} onChange={(event) => setContractStartDate(event.target.value)} />
+                    </label>
+                    <label>
+                      Дата окончания / Аяқтау күні
+                      <input required type="date" value={contractEndDate} onChange={(event) => setContractEndDate(event.target.value)} />
+                    </label>
+                    <label>
+                      Подписант
+                      <input required value={signerName} onChange={(event) => setSignerName(event.target.value)} />
+                    </label>
+                    <button className="primary-action" type="submit">Создать двуязычный договор</button>
                   </form>
                   {signingRecords.length > 0 && (
                     <div className="record-list">
@@ -593,40 +812,84 @@ export default function App() {
                                 : "Ожидает подписи"}
                             </span>
                           </div>
-                          {record.status === "SIGNED" ? (
-                            <span className="record-status">Подписано</span>
-                          ) : (
+                          <div className="record-actions">
                             <button
                               className="secondary-action"
                               type="button"
-                              disabled={!signerName.trim()}
-                              onClick={async () => {
-                                const signer = signerName.trim();
-                                if (!signer) return;
-                                const payload = `${record.id}:${record.name}:${signer}`;
-                                const digest = await crypto.subtle.digest(
-                                  "SHA-256",
-                                  new TextEncoder().encode(payload),
-                                );
-                                const hash = Array.from(new Uint8Array(digest))
-                                  .map((byte) => byte.toString(16).padStart(2, "0"))
-                                  .join("");
-                                setSigningRecords((current) => current.map((item) =>
-                                  item.id === record.id
-                                    ? {
-                                      ...item,
-                                      status: "SIGNED",
-                                      signerName: signer,
-                                      signatureHash: hash,
-                                      signedAt: new Date().toISOString(),
-                                    }
-                                    : item));
-                                setNotice("Документ подписан демо-подписью.");
-                              }}
+                              disabled={record.status !== "SIGNED"}
+                              onClick={() => downloadContractPdf(record).catch((error) => setNotice(error.message))}
                             >
-                              Подписать
+                              Скачать подписанный договор
                             </button>
-                          )}
+                            {record.status === "SIGNED" ? (
+                              <span className="record-status">Подписано</span>
+                            ) : (
+                              <button
+                                className="secondary-action"
+                                type="button"
+                                disabled={signatureMode === "DEMO" && !signerName.trim()}
+                                onClick={async () => {
+                                  try {
+                                    if (signatureMode === "EDS") {
+                                      const cmsSignature = await signContractWithEds(record);
+                                      const signer = signerName.trim() || "ЭЦП-сертификат НУЦ РК";
+                                      const payload = `${record.id}:${record.name}:${cmsSignature}`;
+                                      const digest = await crypto.subtle.digest(
+                                        "SHA-256",
+                                        new TextEncoder().encode(payload),
+                                      );
+                                      const hash = Array.from(new Uint8Array(digest))
+                                        .map((byte) => byte.toString(16).padStart(2, "0"))
+                                        .join("");
+                                      setSigningRecords((current) => current.map((item) =>
+                                        item.id === record.id
+                                          ? {
+                                            ...item,
+                                            status: "SIGNED",
+                                            signatureType: "EDS",
+                                            signerName: signer,
+                                            signatureBlob: cmsSignature,
+                                            signatureHash: hash,
+                                            signedAt: new Date().toISOString(),
+                                          }
+                                          : item));
+                                      setNotice("Договор подписан ЭЦП через NCALayer.");
+                                      return;
+                                    }
+
+                                    const signer = signerName.trim();
+                                    if (!signer) return;
+                                    const payload = `${record.id}:${record.name}:${signer}`;
+                                    const digest = await crypto.subtle.digest(
+                                      "SHA-256",
+                                      new TextEncoder().encode(payload),
+                                    );
+                                    const hash = Array.from(new Uint8Array(digest))
+                                      .map((byte) => byte.toString(16).padStart(2, "0"))
+                                      .join("");
+                                    setSigningRecords((current) => current.map((item) =>
+                                      item.id === record.id
+                                        ? {
+                                          ...item,
+                                          status: "SIGNED",
+                                          signatureType: "DEMO",
+                                          signerName: signer,
+                                          signatureHash: hash,
+                                          signedAt: new Date().toISOString(),
+                                        }
+                                        : item));
+                                    setNotice("Документ подписан демо-подписью.");
+                                  } catch (error) {
+                                    setNotice(error.canceledByUser
+                                      ? "Подписание отменено пользователем."
+                                      : `Ошибка ЭЦП: ${error.message}`);
+                                  }
+                                }}
+                              >
+                                Подписать
+                              </button>
+                            )}
+                          </div>
                         </article>
                       ))}
                     </div>

@@ -132,12 +132,41 @@ paths:
   /documents/generate:
     post:
       operationId: generateDocument
-      summary: Generate a document from an active template
+      summary: Generate a bilingual Kazakh-Russian document from an active template
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/GenerateDocument"
       responses:
         "200":
-          description: Document draft created
+          description: Document draft created; contracts contain Kazakh text followed by Russian text
         "400":
           description: Required template fields are missing
+  /documents/{documentId}/sign/eds:
+    post:
+      operationId: signDocumentWithEds
+      summary: Attach an NCALayer CMS/СAdES signature to a document
+      parameters:
+        - name: documentId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SignDocumentEds"
+      responses:
+        "200":
+          description: Document signed and immutable
+        "400":
+          description: Invalid signature payload
+        "409":
+          description: Document is already signed
   /health/live:
     get:
       operationId: getLiveness
@@ -170,6 +199,47 @@ paths:
                 type: string
 components:
   schemas:
+    SignDocumentEds:
+      type: object
+      required: [organizationId, signerName, cmsSignature, payloadHash]
+      properties:
+        organizationId:
+          type: string
+        signerName:
+          type: string
+        cmsSignature:
+          type: string
+          description: Base64-encoded CMS/CAdES signature returned by NCALayer
+        payloadHash:
+          type: string
+          pattern: "^[a-f0-9]{64}$"
+    GenerateDocument:
+      type: object
+      required: [organizationId, templateId, data]
+      properties:
+        organizationId:
+          type: string
+        templateId:
+          type: string
+        data:
+          type: object
+          properties:
+            contractNumber:
+              type: string
+            customerName:
+              type: string
+            executorName:
+              type: string
+            subject:
+              type: string
+            price:
+              type: string
+            startDate:
+              type: string
+              format: date
+            endDate:
+              type: string
+              format: date
     CreateChatThread:
       type: object
       required: [organizationId, kind]

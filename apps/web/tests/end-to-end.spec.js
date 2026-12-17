@@ -25,3 +25,21 @@ test("remarks can be added from the remarks section", async ({ page }) => {
   await page.getByRole("button", { name: "Создать" }).click();
   await expect(page.getByText("Уточнить состав проектной документации")).toBeVisible();
 });
+
+test("bilingual contract can be created and downloaded", async ({ page }) => {
+  await page.goto("/");
+  await page.locator(".main-nav .nav-item").nth(3).click();
+  await page.getByLabel("Название документа").fill("Договор на экспертизу");
+  await page.getByLabel("Номер договора").fill("D-2026-001");
+  await page.getByLabel("Заказчик").fill("ТОО Заказчик");
+  await page.getByLabel("Исполнитель").fill("ТОО Исполнитель");
+  await page.getByLabel("Предмет договора / Келісім-шарттың пәні").fill("Экспертиза проектной документации");
+  await page.getByLabel("Стоимость / Құны").fill("1 000 000 тенге");
+  await page.getByLabel("Дата начала / Басталу күні").fill("2026-12-17");
+  await page.getByLabel("Дата окончания / Аяқтау күні").fill("2026-12-31");
+  await page.getByLabel("Подписант").fill("Алиев А.А.");
+  await page.getByRole("button", { name: "Создать двуязычный договор" }).click();
+
+  await expect(page.getByText("Договор на экспертизу")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Скачать подписанный договор" })).toBeDisabled();
+});

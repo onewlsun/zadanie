@@ -52,3 +52,29 @@ test("document automation requires configured fields", async () => {
     data: { customerName: "Customer" },
   }), (error) => error.statusCode === 400 && error.missing.length === 2);
 });
+
+test("contract automation renders Kazakh before Russian", async () => {
+  const service = new DocumentAutomationService({
+    findTemplate: async () => ({
+      id: "template-contract",
+      kind: "CONTRACT",
+      requiredFields: ["customerName", "executorName", "price"],
+    }),
+    createDocument: async () => {},
+  });
+  const document = await service.generate({
+    organizationId: "org-1",
+    templateId: "template-contract",
+    data: {
+      contractNumber: "12/2026",
+      customerName: "Customer",
+      executorName: "Executor",
+      subject: "Works",
+      price: "100000",
+    },
+  });
+
+  assert.deepEqual(document.languageOrder, ["KK", "RU"]);
+  assert.match(document.bilingualContent.kk, /ҚАЗАҚША НҰСҚА/);
+  assert.match(document.bilingualContent.ru, /РУССКАЯ ВЕРСИЯ/);
+});

@@ -302,6 +302,7 @@ button, select { cursor: pointer; }
 }
 .record-row strong, .record-row div span { display: block; }
 .record-row div span { margin-top: 4px; color: #8290a3; font-size: 12px; }
+.record-actions { display: flex; align-items: center; gap: 8px; }
 .record-status {
   flex: 0 0 auto;
   padding: 6px 9px;
@@ -462,6 +463,22 @@ button, select { cursor: pointer; }
 }
 .signing-workspace .record-form .primary-action {
   justify-self: start;
+}
+.signature-mode {
+  display: grid;
+  max-width: 320px;
+  gap: 6px;
+  color: #52647a;
+  font-size: 13px;
+  font-weight: 700;
+}
+.signature-mode select {
+  height: 42px;
+  padding: 0 12px;
+  color: #17243a;
+  background: #fff;
+  border: 1px solid #dce4ee;
+  border-radius: 8px;
 }
 
 @media (max-width: 1050px) {
